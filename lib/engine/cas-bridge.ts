@@ -40,7 +40,67 @@ export interface SymbolicResult {
   latex: string;
 }
 
+export interface PolynomialRoot {
+  text: string;
+  latex: string;
+  decimal: number | null;
+  residualNorm: number | null;
+  verified: boolean;
+}
+
+export interface PolynomialRootsResult {
+  roots: PolynomialRoot[];
+  isComplete: boolean;
+  method: 'numeric' | 'symbolic' | 'mixed' | 'unknown';
+}
+
+interface ComplexValue {
+  real: number;
+  imaginary: number;
+}
+
 export class CASBridge {
+  /**
+   * Solve a univariate polynomial and verify every returned candidate by substitution.
+   */
+  static solvePolynomial(
+    expr: string,
+    variable: string,
+    coefficients: number[]
+  ): PolynomialRootsResult {
+    try {
+      const solutionSet = nerdamer.solve(expr, variable);
+      const roots = solutionSet.toArray().map((root: { text(): string; toTeX(): string }) => {
+        const text = formatTrigInversesText(root.text());
+        const real = Number(nerdamer(`realpart(${text}) + 0.0`).evaluate().text());
+        const imaginary = Number(nerdamer(`imagpart(${text}) + 0.0`).evaluate().text());
+        const decimal = Number.isFinite(real) && Number.isFinite(imaginary) &&
+          Math.abs(imaginary) <= 1e-14 * Math.max(1, Math.abs(real))
+          ? real
+          : null;
+        const residualNorm = Number.isFinite(real) && Number.isFinite(imaginary)
+          ? normalizedPolynomialResidual(coefficients, { real, imaginary })
+          : null;
+
+        return {
+          text,
+          latex: formatTrigInversesLatex(root.toTeX()),
+          decimal,
+          residualNorm,
+          verified: residualNorm !== null && residualNorm <= 1e-9,
+        };
+      });
+
+      return {
+        roots,
+        isComplete: !solutionSet.partial && solutionSet.solutionForm === 'finite',
+        method: solutionSet.solutionsType ?? 'unknown',
+      };
+    } catch (err) {
+      throw new Error(`Polynomial solving failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   /**
    * Symbolically differentiate an expression with respect to a variable
    */
@@ -173,4 +233,25 @@ export class CASBridge {
       throw new Error(`Symbolic definite integral failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+}
+
+function normalizedPolynomialResidual(coefficients: number[], root: ComplexValue): number | null {
+  if (coefficients.length < 2 || coefficients.some((coefficient) => !Number.isFinite(coefficient))) {
+    return null;
+  }
+
+  let value: ComplexValue = { real: 0, imaginary: 0 };
+  let magnitudeBound = 0;
+  const rootMagnitude = Math.hypot(root.real, root.imaginary);
+  for (let index = coefficients.length - 1; index >= 0; index -= 1) {
+    value = {
+      real: value.real * root.real - value.imaginary * root.imaginary + coefficients[index],
+      imaginary: value.real * root.imaginary + value.imaginary * root.real,
+    };
+    magnitudeBound = magnitudeBound * rootMagnitude + Math.abs(coefficients[index]);
+  }
+
+  const residual = Math.hypot(value.real, value.imaginary);
+  const normalized = residual / Math.max(1, magnitudeBound);
+  return Number.isFinite(normalized) ? normalized : null;
 }

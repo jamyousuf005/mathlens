@@ -89,9 +89,13 @@ export function generateCompleteNarrative(
       strategyOverview =
         'We solve this quadratic equation algebraically by expressing it in standard form ax² + bx + c = 0, determining the discriminant Δ = b² - 4ac, and applying the quadratic formula with exact arithmetic.';
       break;
+    case 'Polynomial Equation':
+      strategyOverview =
+        'We find the roots of this higher-degree polynomial and verify each returned root by substituting it into the original equation.';
+      break;
     case 'Linear Equation':
       strategyOverview =
-        'We solve this first-degree polynomial equation by grouping all variable terms on one side, isolating the unknown via inverse arithmetic operations, and evaluating the exact rational root.';
+        'We collect first-degree terms, isolate a selected variable while retaining other variables as parameters when present, and preserve exact rational coefficients.';
       break;
     case 'Arithmetic':
       strategyOverview =
@@ -105,6 +109,14 @@ export function generateCompleteNarrative(
       strategyOverview =
         'We evaluate the integral term by term applying the power rule for integration, constant multiple rule, and sum rule of integral calculus.';
       break;
+    case 'Differential Equation':
+      strategyOverview =
+        'We solve this first-order linear differential equation with constant coefficients and verify the general solution by substitution.';
+      break;
+    case 'System of Equations':
+      strategyOverview =
+        'We eliminate one variable using the linear relation, solve the resulting polynomial, and verify each real candidate in the original system.';
+      break;
     case 'Algebraic Identity / Factoring':
       strategyOverview =
         'We analyze the polynomial structure to recognize canonical algebraic identities (such as difference of squares or perfect trinomials) and factor the expression into irreducible components.';
@@ -115,7 +127,7 @@ export function generateCompleteNarrative(
       break;
     case 'Inequality':
       strategyOverview =
-        'We solve this inequality by isolating the variable, determining the boundary critical values, taking into account any sign flips when multiplying or dividing by negatives, and expressing the solution set in interval notation.';
+        'We find boundary critical values, test polynomial signs between them, combine compound solution sets, and express the result in interval notation.';
       break;
     case 'Limit':
       strategyOverview =
@@ -123,7 +135,7 @@ export function generateCompleteNarrative(
       break;
     case 'Matrix Operation':
       strategyOverview =
-        'We perform linear algebraic matrix computations utilizing exact arithmetic, computing determinants and inverse matrices systematically.';
+        'We perform supported matrix operations with exact rational arithmetic, including determinants, inverses, products, row reduction, and characteristic-polynomial eigenvalues.';
       break;
     default:
       strategyOverview =
@@ -150,8 +162,19 @@ export function generateCompleteNarrative(
   }
 
   // 3. Verification statement
+  const isNumericalRootResult = /numerical root approximations/i.test(
+    solution.verificationDetails?.status || ''
+  );
+  const isApproximateNumericResult =
+    /approximate numeric evaluation|numerical critical points|approximate boundaries|numerical eigenvalues|numerical nonlinear system/i.test(
+      solution.verificationDetails?.status || ''
+    ) || /^(?:≈|approximate\b)/i.test(solution.finalAnswerPlain);
   const verificationStatement = solution.isVerified
-    ? `The solution has been algebraically verified by direct substitution (LHS = ${solution.verificationDetails?.lhsValue ?? 0}, RHS = ${solution.verificationDetails?.rhsValue ?? 0}, residual norm = ${solution.verificationDetails?.residualNorm ?? 0}). It is mathematically rigorous and exact.`
+    ? isNumericalRootResult
+      ? `The returned numerical root approximations were checked by substitution (residual norm = ${solution.verificationDetails?.residualNorm ?? 0}). The values remain approximate.`
+      : isApproximateNumericResult
+        ? `The numerical result was evaluated deterministically and remains approximate (status: ${solution.verificationDetails?.status || 'Approximate'}).`
+      : `The solution has been algebraically verified by direct substitution (LHS = ${solution.verificationDetails?.lhsValue ?? 0}, RHS = ${solution.verificationDetails?.rhsValue ?? 0}, residual norm = ${solution.verificationDetails?.residualNorm ?? 0}). It is mathematically rigorous and exact.`
     : `The solution was derived deterministically (status: ${solution.verificationDetails?.status || 'Derived'}).`;
 
   // 4. Construct complete mathematical solution (pure math lines, zero English words)

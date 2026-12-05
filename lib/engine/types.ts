@@ -90,11 +90,14 @@ export interface SolutionResult {
   success: boolean;
   problemType:
     | 'Quadratic Equation'
+  | 'Polynomial Equation'
     | 'Linear Equation'
     | 'Inequality'
     | 'System of Linear Equations'
+    | 'System of Equations'
     | 'Differentiation'
     | 'Integration'
+    | 'Differential Equation'
     | 'Limit'
     | 'Matrix Operation'
     | 'Arithmetic'
