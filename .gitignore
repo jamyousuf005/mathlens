@@ -52,3 +52,37 @@ SRS.md
 # tests
 tests/
 vitest.config.ts
+
+# Local agent instructions and secret-bearing credentials
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.cursorrules
+.windsurfrules
+.github/copilot-instructions.md
+.github/instructions/
+.codex/
+.claude/
+.cursor/
+.windsurf/
+docs/agents/
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+id_ecdsa
+secrets/
+credentials/
+secrets.*
+credentials.*
+credentials.json
+*-credentials.json
+service-account*.json
+*-service-account.json
+firebase-adminsdk*.json
+.npmrc
+.pypirc
+.netrc
