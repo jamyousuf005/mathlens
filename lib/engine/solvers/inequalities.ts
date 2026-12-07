@@ -357,12 +357,15 @@ function solvePolynomialInequality(
     throw new UnsupportedMathError('The polynomial inequality solver could not verify all critical points.');
   }
 
-  const realRoots = rootsResult.roots
+  const realRootCandidates = rootsResult.roots
     .filter((root) => root.decimal !== null)
     .map((root) => ({ value: root.decimal as number, text: root.text }))
-    .sort((left, right) => left.value - right.value)
-    .filter((root, index, roots) => index === 0 ||
-      Math.abs(root.value - roots[index - 1].value) > 1e-9 * Math.max(1, Math.abs(root.value)));
+    .sort((left, right) => left.value - right.value);
+  const realRoots = realRootCandidates.filter((root, index, roots) => {
+    if (index === 0 || root.value !== roots[index - 1].value) return true;
+    if (root.text === roots[index - 1].text) return false;
+    throw new UnsupportedMathError('Distinct critical points are too close to distinguish numerically.');
+  });
   const hasExactRealLabels = rootsResult.method === 'symbolic' && realRoots.every((root) =>
     /^([+-]?\d+(?:\.\d+)?|[+-]?\d+\/\d+)$/.test(root.text)
   );

@@ -262,6 +262,32 @@ export function solveSystemOf3LinearEquations(
 
   if (D.isZero()) {
     if (Dx.isZero() && Dy.isZero() && Dz.isZero()) {
+      const inconsistent = hasInconsistentAugmentedRows([
+        [eq1.a, eq1.b, eq1.c, eq1.d],
+        [eq2.a, eq2.b, eq2.c, eq2.d],
+        [eq3.a, eq3.b, eq3.c, eq3.d],
+      ], 3);
+      if (inconsistent) {
+        return {
+          success: true,
+          problemType: 'System of Linear Equations',
+          normalizedExpression: normalized,
+          latexExpression: `\\begin{cases} ${parts[0]} \\\\ ${parts[1]} \\\\ ${parts[2]} \\end{cases}`,
+          finalAnswerLatex: '\\text{No solution (inconsistent system)}',
+          finalAnswerPlain: 'No solution (inconsistent system)',
+          exactAnswer: 'No solution',
+          steps: [{
+            stepNumber: 1,
+            title: 'Reduce the augmented system',
+            description: 'Exact row reduction produced a contradictory row.',
+            mathExpression: '\\operatorname{rank}(A) < \\operatorname{rank}([A|b])',
+            rule: 'Exact Gaussian Elimination',
+          }],
+          isVerified: true,
+          verificationDetails: { lhsValue: 0, rhsValue: 0, residualNorm: 0, status: 'Inconsistent 3-Variable System' },
+          executionTimeMs: elapsed(startTime),
+        };
+      }
       return {
         success: true,
         problemType: 'System of Linear Equations',
@@ -295,10 +321,10 @@ export function solveSystemOf3LinearEquations(
       steps: [
         {
           stepNumber: 1,
-          title: 'Calculate 3x3 determinant D',
-          description: 'D = 0 with nonzero component determinants indicates parallel/inconsistent planes.',
-          mathExpression: 'D = 0, \\; D_{xyz} \\neq 0',
-          rule: "Cramer's Rule / 3x3 Inconsistent System",
+          title: 'Check the augmented system',
+          description: 'The augmented system is inconsistent because row reduction produces a contradiction.',
+          mathExpression: '\\operatorname{rank}(A) < \\operatorname{rank}([A|b])',
+          rule: 'Exact Gaussian Elimination / 3x3 Inconsistent System',
         },
       ],
       isVerified: true,
@@ -362,6 +388,37 @@ export function solveSystemOf3LinearEquations(
   };
 }
 
+function hasInconsistentAugmentedRows(rows: Fraction[][], variableCount: number): boolean {
+  const { matrix } = reduceAugmentedRows(rows, variableCount);
+  return matrix.some((row) =>
+    row.slice(0, variableCount).every((value) => value.isZero()) && !row[variableCount].isZero()
+  );
+}
+
+function reduceAugmentedRows(rows: Fraction[][], variableCount: number): { matrix: Fraction[][]; rank: number } {
+  const matrix = rows.map((row) => [...row]);
+  let pivotRow = 0;
+
+  for (let column = 0; column < variableCount && pivotRow < matrix.length; column += 1) {
+    const selectedRow = matrix.findIndex((row, index) => index >= pivotRow && !row[column].isZero());
+    if (selectedRow < 0) continue;
+    [matrix[pivotRow], matrix[selectedRow]] = [matrix[selectedRow], matrix[pivotRow]];
+
+    const pivot = matrix[pivotRow][column];
+    matrix[pivotRow] = matrix[pivotRow].map((value) => value.div(pivot));
+    for (let rowIndex = 0; rowIndex < matrix.length; rowIndex += 1) {
+      if (rowIndex === pivotRow || matrix[rowIndex][column].isZero()) continue;
+      const multiplier = matrix[rowIndex][column];
+      matrix[rowIndex] = matrix[rowIndex].map((value, index) =>
+        value.sub(multiplier.mul(matrix[pivotRow][index]))
+      );
+    }
+    pivotRow += 1;
+  }
+
+  return { matrix, rank: pivotRow };
+}
+
 export function solveSystemOfNLinearEquations(
   parts: string[],
   normalized: string,
@@ -399,25 +456,7 @@ export function solveSystemOfNLinearEquations(
     }
     return [...row, constant.neg()];
   });
-  const matrix = coefficientRows.map((row) => [...row]);
-  let pivotRow = 0;
-
-  for (let column = 0; column < size; column += 1) {
-    const selectedRow = matrix.findIndex((row, index) => index >= pivotRow && !row[column].isZero());
-    if (selectedRow < 0) continue;
-    [matrix[pivotRow], matrix[selectedRow]] = [matrix[selectedRow], matrix[pivotRow]];
-
-    const pivot = matrix[pivotRow][column];
-    matrix[pivotRow] = matrix[pivotRow].map((value) => value.div(pivot));
-    for (let rowIndex = 0; rowIndex < size; rowIndex += 1) {
-      if (rowIndex === pivotRow || matrix[rowIndex][column].isZero()) continue;
-      const multiplier = matrix[rowIndex][column];
-      matrix[rowIndex] = matrix[rowIndex].map((value, index) =>
-        value.sub(multiplier.mul(matrix[pivotRow][index]))
-      );
-    }
-    pivotRow += 1;
-  }
+  const { matrix, rank: pivotRow } = reduceAugmentedRows(coefficientRows, size);
 
   const inconsistent = matrix.some((row) =>
     row.slice(0, size).every((value) => value.isZero()) && !row[size].isZero()

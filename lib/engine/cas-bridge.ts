@@ -70,31 +70,43 @@ export class CASBridge {
   ): PolynomialRootsResult {
     try {
       const solutionSet = nerdamer.solve(expr, variable);
-      const roots = solutionSet.toArray().map((root: { text(): string; toTeX(): string }) => {
-        const text = formatTrigInversesText(root.text());
-        const real = Number(nerdamer(`realpart(${text}) + 0.0`).evaluate().text());
-        const imaginary = Number(nerdamer(`imagpart(${text}) + 0.0`).evaluate().text());
-        const decimal = Number.isFinite(real) && Number.isFinite(imaginary) &&
-          Math.abs(imaginary) <= 1e-14 * Math.max(1, Math.abs(real))
-          ? real
-          : null;
-        const residualNorm = Number.isFinite(real) && Number.isFinite(imaginary)
-          ? normalizedPolynomialResidual(coefficients, { real, imaginary })
-          : null;
+      const evaluatedRoots: Array<{ value: ComplexValue; result: PolynomialRoot }> =
+        solutionSet.toArray().map((root: { text(): string; toTeX(): string }) => {
+          const text = formatTrigInversesText(root.text());
+          const real = Number(nerdamer(`realpart(${text}) + 0.0`).evaluate().text());
+          const imaginary = Number(nerdamer(`imagpart(${text}) + 0.0`).evaluate().text());
+          const decimal = Number.isFinite(real) && Number.isFinite(imaginary) &&
+            Math.abs(imaginary) <= 1e-14 * Math.max(1, Math.abs(real))
+            ? real
+            : null;
+          const residualNorm = Number.isFinite(real) && Number.isFinite(imaginary)
+            ? normalizedPolynomialResidual(coefficients, { real, imaginary })
+            : null;
 
-        return {
-          text,
-          latex: formatTrigInversesLatex(root.toTeX()),
-          decimal,
-          residualNorm,
-          verified: residualNorm !== null && residualNorm <= 1e-9,
-        };
-      });
+          return {
+            value: { real, imaginary },
+            result: {
+              text,
+              latex: formatTrigInversesLatex(root.toTeX()),
+              decimal,
+              residualNorm,
+              verified: residualNorm !== null && residualNorm <= 1e-9,
+            },
+          };
+        });
+      const roots = evaluatedRoots.map(({ result }) => result);
+      const method = solutionSet.solutionsType ?? 'unknown';
 
       return {
         roots,
-        isComplete: !solutionSet.partial && solutionSet.solutionForm === 'finite',
-        method: solutionSet.solutionsType ?? 'unknown',
+        isComplete: !solutionSet.partial && solutionSet.solutionForm === 'finite' &&
+          hasCompletePolynomialRootCoverage(
+            expr,
+            variable,
+            coefficients,
+            evaluatedRoots.map(({ value, result }) => ({ value, text: result.text }))
+          ),
+        method,
       };
     } catch (err) {
       throw new Error(`Polynomial solving failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -239,19 +251,122 @@ function normalizedPolynomialResidual(coefficients: number[], root: ComplexValue
   if (coefficients.length < 2 || coefficients.some((coefficient) => !Number.isFinite(coefficient))) {
     return null;
   }
+  const coefficientScale = coefficients.reduce((scale, coefficient) => Math.max(scale, Math.abs(coefficient)), 0);
+  if (coefficientScale === 0) return null;
+  const normalizedCoefficients = coefficients.map((coefficient) => coefficient / coefficientScale);
+  if (normalizedCoefficients.some((coefficient, index) => coefficients[index] !== 0 && coefficient === 0)) {
+    return null;
+  }
 
   let value: ComplexValue = { real: 0, imaginary: 0 };
   let magnitudeBound = 0;
   const rootMagnitude = Math.hypot(root.real, root.imaginary);
-  for (let index = coefficients.length - 1; index >= 0; index -= 1) {
+  for (let index = normalizedCoefficients.length - 1; index >= 0; index -= 1) {
     value = {
-      real: value.real * root.real - value.imaginary * root.imaginary + coefficients[index],
+      real: value.real * root.real - value.imaginary * root.imaginary + normalizedCoefficients[index],
       imaginary: value.real * root.imaginary + value.imaginary * root.real,
     };
-    magnitudeBound = magnitudeBound * rootMagnitude + Math.abs(coefficients[index]);
+    magnitudeBound = magnitudeBound * rootMagnitude + Math.abs(normalizedCoefficients[index]);
   }
 
   const residual = Math.hypot(value.real, value.imaginary);
   const normalized = residual / Math.max(1, magnitudeBound);
   return Number.isFinite(normalized) ? normalized : null;
+}
+
+// Nerdamer may return accumulated roots after swallowing a solve error. Compare its candidates
+// with the exact square-free degree, which counts distinct roots even when factors repeat.
+function hasCompletePolynomialRootCoverage(
+  expr: string,
+  variable: string,
+  coefficients: number[],
+  roots: Array<{ value: ComplexValue; text: string }>
+): boolean {
+  if (coefficients.length === 0 || coefficients.some((coefficient) => !Number.isFinite(coefficient))) return false;
+  if (coefficients.every((coefficient) => coefficient === 0)) return false;
+  const expectedRootCount = distinctPolynomialRootCount(expr, variable);
+  if (expectedRootCount === null || roots.length !== expectedRootCount) return false;
+
+  const seenRoots = new Set<string>();
+  for (const root of roots) {
+    if (!Number.isFinite(root.value.real) || !Number.isFinite(root.value.imaginary)) return false;
+    const key = `${root.value.real},${root.value.imaginary}`;
+    if (seenRoots.has(key)) return false;
+    seenRoots.add(key);
+  }
+
+  const errorBounds = roots.map(({ value }) => polynomialRootErrorBound(coefficients, value));
+  if (errorBounds.some((bound) => bound === null)) return false;
+
+  for (let leftIndex = 0; leftIndex < roots.length; leftIndex += 1) {
+    for (let rightIndex = leftIndex + 1; rightIndex < roots.length; rightIndex += 1) {
+      const left = roots[leftIndex].value;
+      const right = roots[rightIndex].value;
+      const distance = Math.hypot(left.real - right.real, left.imaginary - right.imaginary);
+      const overlapDistance = errorBounds[leftIndex]! + errorBounds[rightIndex]!;
+      if (distance <= overlapDistance &&
+        (!isExactPolynomialRoot(expr, variable, roots[leftIndex].text) ||
+          !isExactPolynomialRoot(expr, variable, roots[rightIndex].text))) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+function polynomialRootErrorBound(coefficients: number[], root: ComplexValue): number | null {
+  const coefficientScale = coefficients.reduce((scale, coefficient) => Math.max(scale, Math.abs(coefficient)), 0);
+  if (coefficientScale === 0) return null;
+  const normalizedCoefficients = coefficients.map((coefficient) => coefficient / coefficientScale);
+  if (normalizedCoefficients.some((coefficient, index) => coefficients[index] !== 0 && coefficient === 0)) {
+    return null;
+  }
+
+  const degree = normalizedCoefficients.length - 1;
+  if (degree < 1) return null;
+  const leadingCoefficient = Math.abs(normalizedCoefficients[degree]);
+  if (leadingCoefficient === 0) return null;
+
+  const rootMagnitude = Math.hypot(root.real, root.imaginary);
+  let value: ComplexValue = { real: 0, imaginary: 0 };
+  let magnitudeBound = 0;
+  for (let index = degree; index >= 0; index -= 1) {
+    value = {
+      real: value.real * root.real - value.imaginary * root.imaginary + normalizedCoefficients[index],
+      imaginary: value.real * root.imaginary + value.imaginary * root.real,
+    };
+    magnitudeBound = magnitudeBound * rootMagnitude + Math.abs(normalizedCoefficients[index]);
+  }
+  if (!Number.isFinite(magnitudeBound)) return null;
+
+  const operationError = 16 * degree * Number.EPSILON;
+  if (operationError >= 1) return null;
+  const residualBound = Math.hypot(value.real, value.imaginary) +
+    (operationError / (1 - operationError)) * magnitudeBound;
+  const rootRadius = Math.pow(residualBound / leadingCoefficient, 1 / degree);
+  const inputRounding = 32 * Number.EPSILON * Math.max(1, rootMagnitude);
+  const bound = rootRadius + inputRounding;
+  return Number.isFinite(bound) ? bound : null;
+}
+
+function distinctPolynomialRootCount(expr: string, variable: string): number | null {
+  try {
+    const degree = Number(nerdamer.deg(expr, variable).text());
+    const derivative = nerdamer.diff(expr, variable);
+    const gcd = nerdamer.gcd(expr, derivative.text());
+    const repeatedFactorDegree = Number(nerdamer.deg(gcd, variable).text());
+    const distinctRootCount = degree - repeatedFactorDegree;
+    return Number.isInteger(distinctRootCount) && distinctRootCount >= 0 ? distinctRootCount : null;
+  } catch {
+    return null;
+  }
+}
+
+function isExactPolynomialRoot(expr: string, variable: string, root: string): boolean {
+  try {
+    return nerdamer(expr).sub(variable, root).expand().simplify().isZero();
+  } catch {
+    return false;
+  }
 }
